@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Verify that libnode.so targets the expected ABI, is 16 KB aligned,
+# Verify that libnode.so targets the expected ABI, is 16 KB aligned on arm64,
 # exports node::Start and N-API symbols, and reports the expected Node version.
 # Usage: tools/verify-libnode.sh <libnode.so> <abi> <expected-version> [libc++_shared.so]
 set -euo pipefail
@@ -19,6 +19,8 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 
 check_abi_and_align() {
   local file="$1" label="$2"
+  local min_align=16384
+  if [ "$ABI" = "armeabi-v7a" ]; then min_align=4096; fi
   [ -f "$file" ] || die "missing file: $file"
 
   local machine
@@ -42,11 +44,11 @@ check_abi_and_align() {
       0x*) ;;
       *) die "$label: unexpected LOAD alignment: $a" ;;
     esac
-    if [ $((a)) -lt 16384 ]; then
-      die "$label: LOAD alignment $a is smaller than 16 KB"
+    if [ $((a)) -lt "$min_align" ]; then
+      die "$label: LOAD alignment $a is smaller than required $min_align bytes for $ABI"
     fi
   done
-  echo "OK  $label: $machine, LOAD align: $(echo "$aligns" | tr '\n' ' ')"
+  echo "OK  $label: $machine, LOAD align: $(echo "$aligns" | tr '\n' ' ') (min $min_align)"
 }
 
 check_abi_and_align "$LIB" "libnode.so"

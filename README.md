@@ -12,12 +12,12 @@ Android `libnode.so` 运行时构建与发布仓库，供 [MacroCN/we-mpkg-rs](h
 | Android API | 24（minSdk 24） |
 | NDK | r28c（GitHub Actions `nttld/setup-ndk@v1`） |
 | ICU | 默认 `none`（可用 `workflow_dispatch` 切换为 `small-icu` / `full-icu`） |
-| 页对齐 | 所有 `PT_LOAD` 段对齐 ≥ 16 KB（Android 15+ 16 KB page size） |
+| 页对齐 | arm64-v8a 的 `PT_LOAD` 段对齐 ≥ 16 KB（Android 15+ 16 KB page size）；armeabi-v7a ≥ 4 KB |
 | C++ 运行库 | 随包提供 NDK 同源的 `libc++_shared.so` |
 
 ## 产物布局
 
-每个 ABI 的 tarball（如 `node-24.24.0-wempkg.1-android-arm64-v8a.tar.gz`）解压后：
+每个 ABI 的 tarball（如 `node-v24.24.0-wempkg.1-android-arm64-v8a.tar.gz`）解压后：
 
 ```
 arm64-v8a/
@@ -56,7 +56,7 @@ patch -p1 < /tmp/nodejs-mobile-node24.24.0.patch
 1. 下载新的官方 tarball，更新 workflow 中的 `NODE_VERSION` / `NODE_TARBALL_SHA256`。
 2. 在干净的官方源码上 `patch -p1 --dry-run` 验证 `patches/` 中的补丁；如有冲突，先重新生成补丁。
 3. 推送 `main` 验证编译与校验，再推 `node-v<version>-wempkg.1` tag 发布。
-4. 在 `we-mpkg-rs` 更新 `android/libnode.lock.json` 中的 release tag、ABI asset 和 SHA256。
+4. 在 `we-mpkg-rs` 更新运行时锁定文件中的 release tag、ABI asset 和 SHA256。
 
 ## 许可
 

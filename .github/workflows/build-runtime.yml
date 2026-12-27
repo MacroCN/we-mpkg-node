@@ -43,7 +43,7 @@ jobs:
       NODE_INTL: ${{ github.event.inputs.node_intl || 'none' }}
       PATCH_PATH: ${{ github.workspace }}/patches/nodejs-mobile-node24.24.0.patch
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Make tools executable
         run: chmod +x tools/*.sh
@@ -102,6 +102,8 @@ jobs:
           cp -R out_android/package/include/node stage/include/node
           LIBCXX="$MY_ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/${TRIPLE}/libc++_shared.so"
           cp "$LIBCXX" "$STAGE/libc++_shared.so"
+          ls -lh "$STAGE"
+          echo "Verifying $ABI runtime against Node v${NODE_VERSION}..."
           bash "${GITHUB_WORKSPACE}/tools/verify-libnode.sh" "$STAGE/libnode.so" "$ABI" "$NODE_VERSION" "$STAGE/libc++_shared.so"
 
           cp LICENSE "stage/LICENSE"
@@ -150,10 +152,11 @@ jobs:
           TARBALL="${RUNTIME_TAG}-android-${ABI}.tar.gz"
           tar -C stage -czf "${GITHUB_WORKSPACE}/dist/${TARBALL}" .
           echo "Created dist/${TARBALL}"
-          tar -tzf "${GITHUB_WORKSPACE}/dist/${TARBALL}" | head -20
+          tar -tzf "${GITHUB_WORKSPACE}/dist/${TARBALL}" > /tmp/runtime-tar-list.txt
+          head -20 /tmp/runtime-tar-list.txt
 
       - name: Upload build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: runtime-${{ matrix.abi }}
           path: dist/*.tar.gz
@@ -171,13 +174,13 @@ jobs:
       NODE_INTL: ${{ github.event.inputs.node_intl || 'none' }}
       PATCH_PATH: ${{ github.workspace }}/patches/nodejs-mobile-node24.24.0.patch
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Resolve runtime tag
         run: echo "RUNTIME_TAG=${GITHUB_REF_NAME}" >> "$GITHUB_ENV"
 
       - name: Download built tarballs
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: runtime-*
           merge-multiple: true
@@ -232,7 +235,7 @@ jobs:
           )
 
       - name: Upload release bundle artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: runtime-release-${{ github.ref_name }}
           path: dist/
@@ -247,7 +250,7 @@ jobs:
           Node.js ${NODE_VERSION} Android runtime for we-mpkg-rs.
 
           - Mobile patch baseline: nodejs-mobile / capawesome-team v24.x, migrated to Node.js ${NODE_VERSION}
-          - ABIs: arm64-v8a, armeabi-v7a (16 KB page aligned)
+          - ABIs: arm64-v8a, armeabi-v7a (arm64 16 KB page aligned; armv7 4 KB)
           - Android minSdk/API: ${ANDROID_API}
           - NDK: ${ANDROID_NDK_VERSION}
           - ICU mode: ${NODE_INTL}
