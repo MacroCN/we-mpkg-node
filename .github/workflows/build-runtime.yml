@@ -1,0 +1,274 @@
+name: Build Android runtime
+
+on:
+  push:
+    branches: [main]
+    tags: ['node-v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      node_intl:
+        description: 'ICU mode (none, small-icu, full-icu)'
+        required: false
+        default: none
+        type: choice
+        options: [none, small-icu, full-icu]
+
+env:
+  NODE_VERSION: '24.24.0'
+  NODE_TARBALL_SHA256: 'df65a3fd8b2fb1a1b17f6d5dcc20c17345f702794784f41f1ca531273c893180'
+  PATCH_FILE: 'patches/nodejs-mobile-node24.24.0.patch'
+  ANDROID_NDK_VERSION: 'r28c'
+  ANDROID_API: '24'
+
+permissions:
+  contents: read
+
+jobs:
+  build-android:
+    name: Build ${{ matrix.abi }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            abi: arm64-v8a
+            readelf_triple: aarch64-linux-android
+          - arch: arm
+            abi: armeabi-v7a
+            readelf_triple: arm-linux-androideabi
+    runs-on: ubuntu-24.04
+    env:
+      NODE_INTL: ${{ github.event.inputs.node_intl || 'none' }}
+      PATCH_PATH: ${{ github.workspace }}/patches/nodejs-mobile-node24.24.0.patch
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Make tools executable
+        run: chmod +x tools/*.sh
+
+      - name: Resolve runtime tag
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/node-v* ]]; then
+            echo "RUNTIME_TAG=${GITHUB_REF_NAME}" >> "$GITHUB_ENV"
+          else
+            echo "RUNTIME_TAG=node-v${NODE_VERSION}-dev-${GITHUB_SHA::8}" >> "$GITHUB_ENV"
+          fi
+
+      - name: Install build utils
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ca-certificates curl patch rsync make g++ gcc-multilib g++-multilib
+
+      - name: Setup Android NDK
+        id: setup-ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: ${{ env.ANDROID_NDK_VERSION }}
+          add-to-path: false
+
+      - name: Download and patch Node.js source
+        run: |
+          mkdir -p work
+          cd work
+          curl -fL --retry 3 --retry-delay 5 -o "node-v${NODE_VERSION}.tar.gz" \
+            "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}.tar.gz"
+          echo "${NODE_TARBALL_SHA256}  node-v${NODE_VERSION}.tar.gz" | sha256sum -c -
+          tar -xzf "node-v${NODE_VERSION}.tar.gz"
+          cd "node-v${NODE_VERSION}"
+          patch -p1 --batch < "${GITHUB_WORKSPACE}/${PATCH_FILE}"
+
+      - name: Build libnode
+        working-directory: work/node-v${{ env.NODE_VERSION }}
+        env:
+          MY_ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          bash "${GITHUB_WORKSPACE}/tools/build-android.sh" "$PWD" "$MY_ANDROID_NDK_HOME" "${{ matrix.arch }}"
+
+      - name: Stage runtime package
+        env:
+          ABI: ${{ matrix.abi }}
+          TRIPLE: ${{ matrix.readelf_triple }}
+          MY_ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        working-directory: work/node-v${{ env.NODE_VERSION }}
+        run: |
+          set -euo pipefail
+          STAGE="stage/${ABI}"
+          mkdir -p "$STAGE" stage/include
+          cp out_android/package/libnode.so "$STAGE/libnode.so"
+          cp -R out_android/package/include/node stage/include/node
+          LIBCXX="$MY_ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/${TRIPLE}/libc++_shared.so"
+          cp "$LIBCXX" "$STAGE/libc++_shared.so"
+          bash "${GITHUB_WORKSPACE}/tools/verify-libnode.sh" "$STAGE/libnode.so" "$ABI" "$NODE_VERSION" "$STAGE/libc++_shared.so"
+
+          cp LICENSE "stage/LICENSE"
+          cp "${GITHUB_WORKSPACE}/NOTICE.md" "stage/NOTICE.md"
+
+          python3 - <<'PY'
+          import datetime, hashlib, json, os
+
+          abi = os.environ["ABI"]
+          stage = f"stage/{abi}"
+
+          def sha256(path):
+              h = hashlib.sha256()
+              with open(path, "rb") as f:
+                  for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          def size(path):
+              return os.path.getsize(path)
+
+          info = {
+              "schema": 1,
+              "runtime_tag": os.environ["RUNTIME_TAG"],
+              "node_version": os.environ["NODE_VERSION"],
+              "node_source_tarball_sha256": os.environ["NODE_TARBALL_SHA256"],
+              "patch_file": os.environ["PATCH_FILE"],
+              "patch_sha256": sha256(os.environ["PATCH_PATH"]),
+              "mobile_baseline": "nodejs-mobile / capawesome-team v24.x (2df1e2c32e0b88c7795155577fae13945d4da1ac)",
+              "ndk_version": os.environ["ANDROID_NDK_VERSION"],
+              "android_api": int(os.environ["ANDROID_API"]),
+              "abi": abi,
+              "intl_mode": os.environ["NODE_INTL"],
+              "libnode": {"file": f"{abi}/libnode.so", "size": size(f"{stage}/libnode.so"), "sha256": sha256(f"{stage}/libnode.so")},
+              "libcxx_shared": {"file": f"{abi}/libc++_shared.so", "size": size(f"{stage}/libc++_shared.so"), "sha256": sha256(f"{stage}/libc++_shared.so")},
+              "headers": "include/node",
+              "git_commit": os.environ["GITHUB_SHA"],
+              "built_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+          }
+          with open("stage/BUILDINFO.json", "w", encoding="utf-8") as f:
+              json.dump(info, f, indent=2, ensure_ascii=False)
+              f.write("\n")
+          PY
+
+          mkdir -p "${GITHUB_WORKSPACE}/dist"
+          TARBALL="${RUNTIME_TAG}-android-${ABI}.tar.gz"
+          tar -C stage -czf "${GITHUB_WORKSPACE}/dist/${TARBALL}" .
+          echo "Created dist/${TARBALL}"
+          tar -tzf "${GITHUB_WORKSPACE}/dist/${TARBALL}" | head -20
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: runtime-${{ matrix.abi }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish runtime release
+    if: startsWith(github.ref, 'refs/tags/node-v')
+    needs: build-android
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      NODE_INTL: ${{ github.event.inputs.node_intl || 'none' }}
+      PATCH_PATH: ${{ github.workspace }}/patches/nodejs-mobile-node24.24.0.patch
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve runtime tag
+        run: echo "RUNTIME_TAG=${GITHUB_REF_NAME}" >> "$GITHUB_ENV"
+
+      - name: Download built tarballs
+        uses: actions/download-artifact@v4
+        with:
+          pattern: runtime-*
+          merge-multiple: true
+          path: dist
+
+      - name: Assemble release assets
+        run: |
+          set -euo pipefail
+          cp "${PATCH_FILE}" dist/
+          cp UPSTREAM.md NOTICE.md LICENSE dist/
+          ls -lh dist/
+
+          python3 - <<'PY'
+          import glob, hashlib, json, os
+
+          def sha256(path):
+              h = hashlib.sha256()
+              with open(path, "rb") as f:
+                  for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          assets = {}
+          for path in sorted(glob.glob("dist/*-android-*.tar.gz")):
+              name = os.path.basename(path)
+              abi = name.rsplit("-android-", 1)[1][:-len(".tar.gz")]
+              assets[abi] = {"file": name, "size": os.path.getsize(path), "sha256": sha256(path)}
+
+          manifest = {
+              "schema": 1,
+              "runtime_tag": os.environ["RUNTIME_TAG"],
+              "node_version": os.environ["NODE_VERSION"],
+              "node_source_tarball_sha256": os.environ["NODE_TARBALL_SHA256"],
+              "patch_file": os.environ["PATCH_FILE"],
+              "patch_sha256": sha256(os.environ["PATCH_PATH"]),
+              "ndk_version": os.environ["ANDROID_NDK_VERSION"],
+              "android_api": int(os.environ["ANDROID_API"]),
+              "intl_mode": os.environ["NODE_INTL"],
+              "assets": assets,
+              "git_commit": os.environ["GITHUB_SHA"],
+          }
+          with open("dist/runtime-manifest.json", "w", encoding="utf-8") as f:
+              json.dump(manifest, f, indent=2, ensure_ascii=False)
+              f.write("\n")
+          PY
+
+          (
+            cd dist
+            sha256sum *.tar.gz runtime-manifest.json "${PATCH_FILE##*/}" > SHA256SUMS
+            cat SHA256SUMS
+          )
+
+      - name: Upload release bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: runtime-release-${{ github.ref_name }}
+          path: dist/
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          cat > RELEASE_NOTES.md <<EOF
+          Node.js ${NODE_VERSION} Android runtime for we-mpkg-rs.
+
+          - Mobile patch baseline: nodejs-mobile / capawesome-team v24.x, migrated to Node.js ${NODE_VERSION}
+          - ABIs: arm64-v8a, armeabi-v7a (16 KB page aligned)
+          - Android minSdk/API: ${ANDROID_API}
+          - NDK: ${ANDROID_NDK_VERSION}
+          - ICU mode: ${NODE_INTL}
+          - Patch: ${PATCH_FILE} (sha256 in runtime-manifest.json and SHA256SUMS)
+
+          Verify the downloaded archive against SHA256SUMS before use.
+          EOF
+
+          ASSETS=(
+            dist/*.tar.gz
+            dist/runtime-manifest.json
+            dist/SHA256SUMS
+            "dist/${PATCH_FILE##*/}"
+            dist/UPSTREAM.md
+            dist/NOTICE.md
+            dist/LICENSE
+          )
+
+          if gh release view "$RUNTIME_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RUNTIME_TAG" "${ASSETS[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$RUNTIME_TAG" "${ASSETS[@]}" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "Node.js ${NODE_VERSION} Android runtime (${RUNTIME_TAG})" \
+              --notes-file RELEASE_NOTES.md
+          fi
