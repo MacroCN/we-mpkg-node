@@ -6,7 +6,7 @@
 - 版本：**v24.24.0**
 - 源码：https://nodejs.org/dist/v24.24.0/node-v24.24.0.tar.gz
 - SHA256：`df65a3fd8b2fb1a1b17f6d5dcc20c17345f702794784f41f1ca531273c893180`
-- 许可证：MIT，见仓库根目录 `LICENSE`（原样取自官方 tarball）
+- 许可证：MIT；官方完整许可证文本随运行时 tarball 打包为 `LICENSE`，仓库根目录 `LICENSE` 为本仓库脚本与补丁的 MIT 许可证
 
 ## Android 移动端补丁基线
 
@@ -22,7 +22,7 @@
 
 ## 本仓库的改动
 
-`patches/nodejs-mobile-node24.24.0.patch` 将上述 `v24.x` 移动端改动迁移到 **Node.js 24.24.0**，并针对 24.24.0 做了以下调整：
+`patches/nodejs-mobile-node24.24.0.patch`（仓库中以 `patches/nodejs-mobile-node24.24.0.patch.b64` 的 gzip + base64 形式存储，构建时解码）将上述 `v24.x` 移动端改动迁移到 **Node.js 24.24.0**，并针对 24.24.0 做了以下调整：
 
 - 保留 24.24.0 `common.gypi` 的 `v8_embedder_string` 版本值，不套用 24.5.0 的值。
 - 跳过 24.24.0 已自带的重复修复（`deps/ngtcp2/ngtcp2.gyp` 的 Android `HAVE_UNISTD_H`、`node.gyp` 的 Android 共享库 cctest / snapshot stub 条件）；未强行套用 iOS 专属 hunk。

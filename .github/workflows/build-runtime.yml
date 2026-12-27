@@ -78,6 +78,7 @@ jobs:
           echo "${NODE_TARBALL_SHA256}  node-v${NODE_VERSION}.tar.gz" | sha256sum -c -
           tar -xzf "node-v${NODE_VERSION}.tar.gz"
           cd "node-v${NODE_VERSION}"
+          base64 -d "${GITHUB_WORKSPACE}/patches/nodejs-mobile-node24.24.0.patch.b64" | gzip -dc > "${GITHUB_WORKSPACE}/${PATCH_FILE}"
           patch -p1 --batch < "${GITHUB_WORKSPACE}/${PATCH_FILE}"
 
       - name: Build libnode
@@ -185,6 +186,7 @@ jobs:
       - name: Assemble release assets
         run: |
           set -euo pipefail
+          base64 -d patches/nodejs-mobile-node24.24.0.patch.b64 | gzip -dc > "${PATCH_FILE}"
           cp "${PATCH_FILE}" dist/
           cp UPSTREAM.md NOTICE.md LICENSE dist/
           ls -lh dist/

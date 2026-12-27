@@ -7,7 +7,7 @@ Android `libnode.so` 运行时构建与发布仓库，供 [MacroCN/we-mpkg-rs](h
 | 项目 | 值 |
 | --- | --- |
 | Node.js | **24.24.0**（官方源码 tarball，校验 SHA256） |
-| 移动端补丁 | nodejs-mobile / capawesome `v24.x` 补丁迁移到 24.24.0，见 `patches/nodejs-mobile-node24.24.0.patch` |
+| 移动端补丁 | nodejs-mobile / capawesome `v24.x` 补丁迁移到 24.24.0，见 `patches/nodejs-mobile-node24.24.0.patch.b64`（gzip + base64 存储，构建时解码为 `patches/nodejs-mobile-node24.24.0.patch`） |
 | ABI | `arm64-v8a`、`armeabi-v7a` |
 | Android API | 24（minSdk 24） |
 | NDK | r28c（GitHub Actions `nttld/setup-ndk@v1`） |
@@ -45,7 +45,8 @@ curl -fLO https://nodejs.org/dist/v24.24.0/node-v24.24.0.tar.gz
 echo "df65a3fd8b2fb1a1b17f6d5dcc20c17345f702794784f41f1ca531273c893180  node-v24.24.0.tar.gz" | sha256sum -c -
 tar -xzf node-v24.24.0.tar.gz
 cd node-v24.24.0
-patch -p1 < ../patches/nodejs-mobile-node24.24.0.patch
+base64 -d ../patches/nodejs-mobile-node24.24.0.patch.b64 | gzip -dc > /tmp/nodejs-mobile-node24.24.0.patch
+patch -p1 < /tmp/nodejs-mobile-node24.24.0.patch
 ../tools/build-android.sh "$PWD" "$ANDROID_NDK_HOME" arm64
 ../tools/verify-libnode.sh out_android/package/libnode.so arm64-v8a 24.24.0
 ```
