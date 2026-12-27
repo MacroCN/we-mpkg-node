@@ -32,7 +32,8 @@ fi
 
 cd "$NODE_DIR"
 echo "==> Building Node $(cat src/node_version.h 2>/dev/null | awk '/#define NODE_VERSION_STRING/{print $3}' | tr -d '"') for $ABI (NODE_INTL=$NODE_INTL)"
-./tools/android_build.sh "$NDK_DIR" 24 "$ARCH"
+chmod +x tools/android_build.sh tools/copy_libnode_headers.sh
+bash ./tools/android_build.sh "$NDK_DIR" 24 "$ARCH"
 
 SRC="$NODE_DIR/out_android/$ABI/libnode.so"
 HEADERS="$NODE_DIR/out_android/libnode/include/node"
